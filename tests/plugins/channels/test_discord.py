@@ -4,7 +4,11 @@ import pytest
 
 from conic.core.bus import MessageBus
 from conic.plugins import meta
-from conic.plugins.channels.discord import THINKING_TEXTS, DiscordThreadPlugin
+from conic.plugins.channels.discord import (
+    THINKING_TEXTS,
+    DiscordThreadPlugin,
+    split_message,
+)
 from conic.types.messages import (
     AssistantMessage,
     BuildSystemPrompt,
@@ -404,3 +408,20 @@ async def test_chunks_messages_longer_than_discord_limit():
     assert len(thread.sent) == 3
     assert all(len(chunk) <= 2000 for chunk in thread.sent)
     assert "".join(thread.sent) == long_text
+
+
+def test_split_message_splits_at_blank_lines_and_hard_cuts():
+    assert split_message("a\nb\n\n  c  \n\n\n\nd") == ["a\nb", "c", "d"]
+    assert split_message("x" * 4500) == ["x" * 2000, "x" * 2000, "x" * 500]
+    assert split_message(" \n\n ") == []
+
+
+async def test_final_reply_is_sent_as_several_messages():
+    thread = FakeThread()
+    bus = MessageBus()
+    DiscordThreadPlugin(thread).register(bus)
+
+    await bus.chain(meta.TurnStartEvent, TurnStart())
+    await bus.chain(meta.AssistantMessageEvent, AssistantMessage(text="one\n\ntwo\n\nthree"))
+
+    assert [message.content for message in thread.messages] == ["one", "two", "three"]

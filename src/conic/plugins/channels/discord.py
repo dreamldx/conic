@@ -36,17 +36,18 @@ Your reply renders on Discord. Follow these rules:
 2. Headings: use only #, ##, or ###. For deeper levels, use bold
    text instead.
 
-3. Deliver the reply as ONE message, streamed live: do not split
-   it, do not announce progress, do not add meta-commentary.
+3. Your reply is sent to Discord as several messages: every blank line (two
+   newlines) starts a new message, so only put a blank line where you want
+   a message break, and use single newlines within a message. Do not
+   announce progress, do not add meta-commentary.
 
-4. Length: 2000 characters maximum (hard limit). If you are near
-   the limit, condense the content instead of splitting it into
-   multiple messages.
+4. Each message must be under 2000 characters (Discord's limit); if your
+   reply would be longer, split it into several messages the same way.
 
 Pre-send check:
 - Any line containing " | " or "---" -> rewrite as a bullet list.
 - Any heading of level 4 or deeper -> demote to bold text.
-- Total length over 2000 characters -> condense.
+- Any message over 2000 characters -> split it with a blank line.
 """
 
 DISCORD_MESSAGE_LIMIT = 2000
@@ -95,6 +96,14 @@ THINKING_TEXTS = (
     "😈 表面淡定，内心疯狂吐槽中…",
     "🖤 心机运转中，勿慌…",
 )
+
+
+def split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
+    chunks: list[str] = []
+    for piece in text.split("\n\n"):
+        piece = piece.strip()
+        chunks.extend(piece[start : start + limit] for start in range(0, len(piece), limit))
+    return chunks
 
 
 class DiscordThreadPlugin(Plugin):
@@ -186,19 +195,18 @@ class DiscordThreadPlugin(Plugin):
     async def _finalize(self, text: str) -> None:
         if self._stopped:
             return
-        text = text or "(empty response)"
-        if self._status_message is not None:
+        chunks = split_message(text) or ["(empty response)"]
+        status, self._status_message = self._status_message, None
+        if status is not None:
             try:
-                await self._status_message.edit(content=text[:DISCORD_MESSAGE_LIMIT])
+                await status.edit(content=chunks[0])
+                chunks = chunks[1:]
             except Exception as exc:
                 logger.warning(
                     "failed to edit responsive message into final text, sending a new message: {}", exc
                 )
-                await self._send(text[:DISCORD_MESSAGE_LIMIT])
-            await self._send(text[DISCORD_MESSAGE_LIMIT:])
-        else:
-            await self._send(text)
-        self._status_message = None
+        for chunk in chunks:
+            await self._send(chunk)
 
     def _stop_typing(self) -> None:
         if self._typing_task is not None and not self._typing_task.done():
@@ -217,5 +225,4 @@ class DiscordThreadPlugin(Plugin):
     async def _send(self, text: str) -> None:
         if self._stopped:
             return
-        for i in range(0, len(text), DISCORD_MESSAGE_LIMIT):
-            await self._thread.send(text[i: i + DISCORD_MESSAGE_LIMIT])
+        await self._thread.send(text)
