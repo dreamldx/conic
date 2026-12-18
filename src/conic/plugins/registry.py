@@ -11,6 +11,7 @@ from conic.config import Config
 from conic.core.bus import infer_payload_type
 from conic.core.manager import PluginSet
 from conic.experiential.catalog import EXPERIENTIAL_PROVIDER
+from conic.imagegen import FalClient, ImageStore, VeniceImageClient, WiroClient
 from conic.nano_gpt.catalog import NANO_GPT_PROVIDER
 from conic.plugins import Plugin
 from conic.plugins.context.extra_prompt import ExtraPromptPlugin
@@ -44,6 +45,12 @@ from conic.plugins.policy.permission import PermissionPolicyPlugin
 from conic.plugins.policy.step_limit import StepLimitPlugin
 from conic.plugins.tools.bash import BashToolPlugin
 from conic.plugins.tools.edit_file import EditFileToolPlugin
+from conic.plugins.tools.image import (
+    EditImageToolPlugin,
+    GenerateImageToolPlugin,
+    build_edit_image_schema,
+    build_generate_image_schema,
+)
 from conic.plugins.tools.read_file import ReadFileToolPlugin
 from conic.plugins.tools.skills import ListSkillsToolPlugin, LoadSkillToolPlugin
 from conic.plugins.tools.web_fetch import WebFetchToolPlugin, build_web_fetch_schema
@@ -237,6 +244,32 @@ def _build_web_fetch_tool(config: Config, params: dict, ctx: BuildContext) -> ty
     return ConfiguredWebFetchToolPlugin
 
 
+def _build_image_tool(
+    base: type, build_schema: Callable[[str], dict], config: Config, params: dict, ctx: BuildContext
+) -> type:
+    default_provider = config.image_provider.strip().lower()
+    clients = {
+        "fal": FalClient(config.fal_key),
+        "venice": VeniceImageClient(config.venice_api_key, config.venice_image_model, config.venice_edit_model),
+        "wiro": WiroClient(config.wiro_key, config.wiro_secret, config.wiro_image_model, config.wiro_edit_model),
+    }
+    if default_provider not in clients:
+        raise PluginConfigError(f"unknown IMAGE_PROVIDER: {config.image_provider}")
+    images_root = Path(config.project_root) / "data" / "generated"
+
+    class ConfiguredImageToolPlugin(base):
+        Name = base.Name
+        schema = build_schema(default_provider)
+
+        def __init__(self, workspace_dir: str):
+            super().__init__(
+                clients=clients, store=ImageStore(images_root / Path(workspace_dir).name),
+                default_provider=default_provider,
+            )
+
+    return ConfiguredImageToolPlugin
+
+
 def _build_tool_classes(specs: list[PluginSpec], config: Config, ctx: BuildContext) -> tuple[type, ...]:
     classes = []
     for spec in specs:
@@ -256,6 +289,8 @@ TOOL_BUILDERS: dict[type, Callable[[Config, dict, BuildContext], type]] = {
     LoadSkillToolPlugin: _build_load_skill_tool,
     WebSearchToolPlugin: _build_web_search_tool,
     WebFetchToolPlugin: _build_web_fetch_tool,
+    GenerateImageToolPlugin: partial(_build_image_tool, GenerateImageToolPlugin, build_generate_image_schema),
+    EditImageToolPlugin: partial(_build_image_tool, EditImageToolPlugin, build_edit_image_schema),
 }
 
 

@@ -616,3 +616,21 @@ def test_venice_backend_binds_the_venice_provider_into_the_catalog_lookup(tmp_pa
     backend._catalog_lookup("x")
 
     assert calls == [("venice", "x")]
+
+
+def test_image_tools_build_with_configured_default_provider(tmp_path):
+    config = make_config(tmp_path, IMAGE_PROVIDER="wiro", PROJECT_ROOT=str(tmp_path))
+    classes = _build_tool_classes(
+        [PluginSpec(name="generate_image", params={}), PluginSpec(name="edit_image", params={})],
+        config, make_build_context(config),
+    )
+
+    for cls in classes:
+        assert cls.schema["function"]["parameters"]["properties"]["provider"]["default"] == "wiro"
+        cls(workspace_dir=str(tmp_path / "session-1"))
+
+
+def test_image_tools_reject_unknown_default_provider(tmp_path):
+    config = make_config(tmp_path, IMAGE_PROVIDER="nope")
+    with pytest.raises(PluginConfigError, match="IMAGE_PROVIDER"):
+        _build_tool_classes([PluginSpec(name="generate_image", params={})], config, make_build_context(config))

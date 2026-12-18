@@ -3,6 +3,7 @@ import random
 import time
 from collections.abc import Callable
 
+import discord
 from loguru import logger
 
 from conic.plugins import Plugin, meta
@@ -10,6 +11,7 @@ from conic.types.messages import (
     AssistantMessage,
     BuildSystemPrompt,
     Error,
+    ImagesGenerated,
     MessageDeltaUpdate,
     MessageUpdate,
     SessionEnd,
@@ -114,6 +116,7 @@ class DiscordThreadPlugin(Plugin):
         self._typing_task: asyncio.Task | None = None
         self._stopped = False
         self._status_message = None
+        self._images_posted = False
         self._buffer = ""
         self._thinking_text = THINKING_TEXTS[0]
         self._awaiting_first_delta = False
@@ -126,6 +129,7 @@ class DiscordThreadPlugin(Plugin):
         bus.on_chain(meta.MessageUpdateEvent, self.on_message_update)
         bus.on_chain(meta.MessageDeltaUpdateEvent, self.on_message_delta_update)
         bus.on_chain(meta.TurnEndEvent, self.on_turn_end)
+        bus.on_chain(meta.ImagesGeneratedEvent, self.on_images_generated)
         bus.on_chain(meta.ErrorEvent, self.on_error)
         bus.on_chain(meta.AssistantMessageEvent, self.on_assistant_message)
         bus.on_chain(meta.BuildSystemPromptEvent, self.contribute_output_requirements)
@@ -140,6 +144,7 @@ class DiscordThreadPlugin(Plugin):
 
     async def on_turn_start(self, _msg: TurnStart) -> None:
         self._ensure_typing()
+        self._images_posted = False
         self._thinking_text = random.choice(THINKING_TEXTS)
         self._buffer = self._thinking_text
         self._awaiting_first_delta = True
@@ -182,6 +187,16 @@ class DiscordThreadPlugin(Plugin):
         except Exception as exc:
             logger.warning("failed to live-update responsive message: {}", exc)
 
+    async def on_images_generated(self, msg: ImagesGenerated) -> None:
+        if self._stopped:
+            return
+        try:
+            await self._thread.send(files=[discord.File(path) for path in msg.paths])
+        except Exception as exc:
+            logger.warning("failed to post generated images: {}", exc)
+            raise
+        self._images_posted = True
+
     async def on_turn_end(self, _msg: TurnEnd) -> None:
         self._stop_typing()
 
@@ -197,7 +212,12 @@ class DiscordThreadPlugin(Plugin):
             return
         chunks = split_message(text) or ["(empty response)"]
         status, self._status_message = self._status_message, None
-        if status is not None:
+        if status is not None and self._images_posted:
+            try:
+                await status.delete()
+            except Exception as exc:
+                logger.warning("failed to delete responsive message: {}", exc)
+        elif status is not None:
             try:
                 await status.edit(content=chunks[0])
                 chunks = chunks[1:]

@@ -50,6 +50,9 @@ TurnEndEvent = "turn_end"
 # all respond to on_request for tool execution
 ToolCallRequestEvent = "tool_call"
 
+# emitted by the image tools with the saved files, for the channel to post
+ImagesGeneratedEvent = "images_generated"
+
 # ── Plugin: SummarizerPlugin / TokenBudgetPlugin ──────────────────────────
 # emitted before SummarizeEvent; hooks may customize instructions or cancel
 BeforeSummarizeEvent = "before_summarize"

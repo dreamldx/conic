@@ -37,6 +37,11 @@ Optional (defaults shown):
 | `PLUGINS_CONFIG_PATH` | `{PROJECT_ROOT}/config/plugins.yaml` | Path to the declarative plugin config file -- see "Plugin configuration" below. |
 | `TAVILY_API_KEY` | unset | Tavily API key. Required only if `web_search` is declared in `plugins.yaml`. |
 | `FIRECRAWL_API_KEY` | unset | Firecrawl API key. Required only if `web_fetch` is declared in `plugins.yaml`. |
+| `IMAGE_PROVIDER` | `fal` | Default provider for `generate_image` / `edit_image`: `fal`, `venice` or `wiro`. |
+| `FAL_KEY` | unset | fal.ai API key, needed to use the `fal` image provider. |
+| `WIRO_KEY` / `WIRO_SECRET` | unset | Wiro API key and optional signing secret. |
+| `VENICE_IMAGE_MODEL` / `VENICE_EDIT_MODEL` | `seedream-v5-pro` / `seedream-v5-pro-edit` | Venice image models (the `venice` image provider uses `VENICE_API_KEY`). |
+| `WIRO_IMAGE_MODEL` / `WIRO_EDIT_MODEL` | `bytedance/seedream-5-5-uncensored-advanced` | Wiro image models. |
 
 Per-tool timeouts, token budgets, step limits, and which tools/context
 stages/policies exist at all are no longer environment variables -- they're

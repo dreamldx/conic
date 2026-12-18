@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass
@@ -118,6 +119,11 @@ class ToolExecutionEnd:
     call: ToolCallSpec
     result: ToolCallResult
     variables: dict = field(default_factory=dict)
+
+
+@dataclass
+class ImagesGenerated:
+    paths: list[Path]
 
 
 @dataclass

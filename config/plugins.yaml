@@ -8,6 +8,8 @@ main:
     - load_skill
     - web_search: {timeout: 30}
     - web_fetch: {timeout: 60, max_chars: 15000, summary_model: ""}
+    - generate_image
+    - edit_image
 
   context:
     - turn_variables

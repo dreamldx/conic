@@ -122,12 +122,13 @@ def test_repo_default_plugins_yaml_parses_successfully():
 
     assert set(cfg.keys()) == {"main", "agent"}
 
-    for group in (cfg["main"], cfg["agent"]):
+    base_tools = [
+        "bash", "read_file", "write_file", "edit_file", "list_skills", "load_skill",
+        "web_search", "web_fetch",
+    ]
+    for group, extra_tools in ((cfg["main"], ["generate_image", "edit_image"]), (cfg["agent"], [])):
         tool_names = [spec.name for spec in group.tools]
-        assert tool_names == [
-            "bash", "read_file", "write_file", "edit_file", "list_skills", "load_skill",
-            "web_search", "web_fetch",
-        ]
+        assert tool_names == base_tools + extra_tools
         policy_names = [spec.name for spec in group.policy]
         assert policy_names == ["permission", "step_limit"]
         assert group.summarizer == "default"

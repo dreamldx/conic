@@ -410,6 +410,29 @@ async def test_chunks_messages_longer_than_discord_limit():
     assert "".join(thread.sent) == long_text
 
 
+async def test_generated_images_are_posted_as_files(tmp_path):
+    from conic.types.messages import ImagesGenerated
+
+    path = tmp_path / "gen.png"
+    path.write_bytes(b"png")
+
+    class FileThread:
+        files = None
+
+        async def send(self, files):
+            self.files = [file.filename for file in files]
+            for file in files:
+                file.close()
+
+    thread = FileThread()
+    bus = MessageBus()
+    DiscordThreadPlugin(thread).register(bus)
+
+    await bus.chain(meta.ImagesGeneratedEvent, ImagesGenerated(paths=[path]))
+
+    assert thread.files == ["gen.png"]
+
+
 def test_split_message_splits_at_blank_lines_and_hard_cuts():
     assert split_message("a\nb\n\n  c  \n\n\n\nd") == ["a\nb", "c", "d"]
     assert split_message("x" * 4500) == ["x" * 2000, "x" * 2000, "x" * 500]
@@ -425,3 +448,32 @@ async def test_final_reply_is_sent_as_several_messages():
     await bus.chain(meta.AssistantMessageEvent, AssistantMessage(text="one\n\ntwo\n\nthree"))
 
     assert [message.content for message in thread.messages] == ["one", "two", "three"]
+
+
+async def test_reply_is_posted_below_images_generated_during_the_turn(tmp_path):
+    from conic.types.messages import ImagesGenerated
+
+    path = tmp_path / "gen.png"
+    path.write_bytes(b"png")
+    log = []
+
+    class Status:
+        async def delete(self):
+            log.append("delete status")
+
+    class Thread(FakeThread):
+        async def send(self, text=None, files=None):
+            for file in files or []:
+                file.close()
+            log.append("images" if files else text)
+            return Status()
+
+    bus = MessageBus()
+    DiscordThreadPlugin(Thread()).register(bus)
+
+    await bus.chain(meta.TurnStartEvent, TurnStart())
+    log.clear()
+    await bus.chain(meta.ImagesGeneratedEvent, ImagesGenerated(paths=[path]))
+    await bus.chain(meta.AssistantMessageEvent, AssistantMessage(text="one\n\ntwo"))
+
+    assert log == ["images", "delete status", "one", "two"]
