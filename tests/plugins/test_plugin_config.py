@@ -126,13 +126,15 @@ def test_repo_default_plugins_yaml_parses_successfully():
         "bash", "read_file", "write_file", "edit_file", "list_skills", "load_skill",
         "web_search", "web_fetch",
     ]
-    for group, extra_tools in ((cfg["main"], ["generate_image", "edit_image"]), (cfg["agent"], [])):
+    for group, extra_tools, backend in (
+        (cfg["main"], ["generate_image", "edit_image"], "experiential"), (cfg["agent"], [], "openrouter")
+    ):
         tool_names = [spec.name for spec in group.tools]
         assert tool_names == base_tools + extra_tools
         policy_names = [spec.name for spec in group.policy]
         assert policy_names == ["permission", "step_limit"]
         assert group.summarizer == "default"
-        assert group.backend == "openrouter"
+        assert group.backend == backend
         assert group.loop == "react"
 
     main_context_names = [spec.name for spec in cfg["main"].context]

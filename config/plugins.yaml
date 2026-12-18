@@ -25,7 +25,7 @@ main:
     - step_limit: {max_steps: 100}
 
   summarizer: default
-  backend: openrouter
+  backend: experiential
   loop: react
 
 agent:
