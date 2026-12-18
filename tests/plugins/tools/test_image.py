@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from conic.core.attachments import NO_CAPTION
 from conic.core.bus import MessageBus, infer_payload_type
 from conic.imagegen import ImageGenError, ImageStore
 from conic.plugins import meta
@@ -11,7 +12,7 @@ from conic.plugins.tools.image import (
     GenerateImageCall,
     GenerateImageToolPlugin,
 )
-from conic.types.messages import ImagesGenerated
+from conic.types.messages import BuildSystemPrompt, ImagesGenerated
 
 PNG = b"\x89PNG data"
 
@@ -128,3 +129,14 @@ def test_schemas_and_payload_types():
     assert list(generate["properties"]) == ["prompt", "provider", "image_size", "resolution", "num_images"]
     assert edit["required"] == ["prompt", "image_urls"]
     assert infer_payload_type(GenerateImageToolPlugin.execute) is GenerateImageCall
+
+
+async def test_prompt_section_tells_model_to_answer_image_questions_directly(setup):
+    _, _, bus, _ = setup
+
+    result = await bus.chain(meta.BuildSystemPromptEvent, BuildSystemPrompt(sections={}))
+
+    assert "directly from what you see" in result.sections["image"]
+    assert "instead of guessing" in result.sections["image"]
+    assert NO_CAPTION in result.sections["image"]
+    assert "briefly describe what it shows" in result.sections["image"]

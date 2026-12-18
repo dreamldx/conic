@@ -2,10 +2,12 @@ import asyncio
 import json
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 from loguru import logger
 from openai import AsyncOpenAI
 
+from conic.core.attachments import attach_images, attached_image_urls
 from conic.plugins import Plugin, meta
 from conic.services.models import ModelCatalogEntry
 from conic.services.storage import DEFAULT_MODEL_CONTEXT_LENGTH
@@ -80,6 +82,7 @@ class ChatCompletionModelPlugin(Plugin):
 
     async def complete(self, msg: ModelRequest) -> ModelResponse:
         idempotency_key = uuid.uuid4().hex
+        msg = self._with_vision(msg)
         try:
             if msg.stream_updates:
                 return await self._complete_streaming(msg, idempotency_key)
@@ -87,6 +90,17 @@ class ChatCompletionModelPlugin(Plugin):
         except Exception as exc:
             logger.debug("{} request failed model={} error={}", self.Name, self.model, exc)
             raise
+
+    def _with_vision(self, msg: ModelRequest) -> ModelRequest:
+        if "turn" not in msg.variables:
+            return msg
+        if not any(attached_image_urls(m.get("content")) for m in msg.messages):
+            return msg
+        entry, _ = self._resolve_catalog_entry(self.model)
+        if entry is None or "image" not in entry.input_modalities:
+            logger.warning("model={} has no known image input, sending attachment links as text", self.model)
+            return msg
+        return replace(msg, messages=attach_images(msg.messages))
 
     def _extra_body(self) -> dict | None:
         return None

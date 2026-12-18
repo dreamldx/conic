@@ -440,6 +440,7 @@ def make_message(channel, content, mentions_bot=True, bot_author=False, guild=GU
         author=SimpleNamespace(bot=bot_author),
         channel=channel,
         content=content,
+        attachments=[],
         guild=guild,
         mentions=[SimpleNamespace(id=BOT_ID)] if mentions_bot else [],
         create_thread=AsyncMock(return_value=make_thread(444)),
@@ -607,3 +608,17 @@ async def test_close_stale_sessions_uses_last_message_time_not_creation_time(tmp
     assert closed == 0
     assert len(storage.active_sessions(channel="discord")) == 1
     storage.shutdown()
+
+
+def test_image_attachment_urls_keeps_only_images():
+    from types import SimpleNamespace
+
+    from conic.discord.gateway import image_attachment_urls
+
+    message = SimpleNamespace(attachments=[
+        SimpleNamespace(content_type="image/png", url="https://cdn.example/a.png"),
+        SimpleNamespace(content_type="text/plain", url="https://cdn.example/a.txt"),
+        SimpleNamespace(content_type=None, url="https://cdn.example/b"),
+    ])
+
+    assert image_attachment_urls(message) == ["https://cdn.example/a.png"]

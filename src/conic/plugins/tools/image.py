@@ -15,6 +15,15 @@ DEFAULT_IMAGE_SIZE = "square_hd"
 MAX_IMAGES = 4
 
 IMAGE_SECTION = (
+    "When the user's message includes the image itself, you can see it: answer questions "
+    "about it (what it shows, text in it, style, details) directly from what you see, "
+    "without calling any tool or fetching its link, unless the user asks you to create "
+    "or change an image. '(image attached, no caption)' means the user sent only a picture with no "
+    "request: briefly describe what it shows, in the language of the conversation (Chinese if there "
+    "is none yet). If you only see an attachment link and no image, say you can't "
+    "see the picture instead of guessing what is in it.\n"
+    "Generated and edited images are attached to the thread automatically; the `image_urls` "
+    "a tool returns are reference ids for edit_image, so don't repeat them in your reply.\n"
     "Uploaded or linked images can only be edited with safety filtering, by fal or venice. "
     "Never create sexual content involving real people or minors."
 )

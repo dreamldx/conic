@@ -7,6 +7,7 @@ from discord import app_commands
 from loguru import logger
 
 from conic.config import Config
+from conic.core.attachments import format_user_content
 from conic.plugins.channels.discord import DiscordThreadPlugin
 from conic.types.steering import SteeringStopCommand
 
@@ -18,6 +19,10 @@ EMPTY_MENTION_ERROR = "Please include a message after mentioning me so I know wh
 
 def strip_bot_mention(content: str, bot_id: int) -> str:
     return re.sub(rf"<@!?{bot_id}>", "", content).strip()
+
+
+def image_attachment_urls(message) -> list[str]:
+    return [a.url for a in message.attachments if (a.content_type or "").startswith("image/")]
 
 
 def thread_title(text: str) -> str:
@@ -79,9 +84,10 @@ class DiscordGateway:
                 return
             bot_user = self._client.user
             text = strip_bot_mention(message.content, bot_user.id) if bot_user else message.content
+            content = format_user_content(text, image_attachment_urls(message))
             if isinstance(message.channel, discord.Thread):
-                if text:
-                    await self.handle_message(thread_id=message.channel.id, text=text)
+                if content:
+                    await self.handle_message(thread_id=message.channel.id, text=content)
                 return
             if bot_user is None or message.guild is None or bot_user not in message.mentions:
                 return
@@ -92,7 +98,7 @@ class DiscordGateway:
             async def reply(error: str) -> None:
                 await message.channel.send(error)
 
-            await self.handle_mention(create_thread=create_thread, text=text, reply=reply)
+            await self.handle_mention(create_thread=create_thread, text=content, reply=reply)
 
     async def start(self) -> None:
         await self._client.start(self._token)
