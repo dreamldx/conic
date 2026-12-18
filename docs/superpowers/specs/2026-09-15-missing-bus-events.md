@@ -1,12 +1,12 @@
 # Missing Bus Events Implementation Plan
 
-> **状态（2026-09-18）：四个 Task 已全部实现，本文档是历史快照，不再随代码维护。** 落地之后引擎经历了 steering mailbox 重构：`bus.emit`/`bus.on` 改名 `bus.chain`/`bus.on_chain`；`UserInputEvent`/`SessionStopEvent` 已移除；`session_start`/`session_end` 的发出者从 `DiscordGateway` 收归 `PluginManager`/`ReactLoopPlugin`（`session_end` 的 reason 现为 `agent_stop`/`unexpected_exit`，不再有 `user_stop`）；`input` 拦截移入渠道无关的 `core/session_gateway.py`；消息 dataclass 移入 `types/messages.py`。本文正文里的发出位置与 API 名称反映的是当时的实现，现状以 `../specs/2026-09-13-conic-agentic-engine-design.md` 和 `../../steering-mailbox-design.md` 为准。
+> **状态（2026-09-18）：四个 Task 已全部实现，本文档是历史快照，不再随代码维护。** 落地之后引擎经历了 steering mailbox 重构：`bus.emit`/`bus.on` 改名 `bus.chain`/`bus.on_chain`；`UserInputEvent`/`SessionStopEvent` 已移除；`session_start`/`session_end` 的发出者从 `DiscordGateway` 收归 `PluginManager`/`ReactLoopPlugin`（`session_end` 的 reason 现为 `agent_stop`/`unexpected_exit`，不再有 `user_stop`）；`input` 拦截移入渠道无关的 `core/session_gateway.py`；消息 dataclass 移入 `types/messages.py`。本文正文里的发出位置与 API 名称反映的是当时的实现，现状以 `2026-09-13-conic-agentic-engine-design.md` 和 `steering-mailbox-design.md` 为准。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add the four highest-priority missing bus events identified in `../../Improvement-with-pi.md` section 2 — session lifecycle (`session_start`/`session_end`), Step/tool execution symmetry (`step_end`/`tool_execution_start`/`tool_execution_end`), summarize hooks (`before_summarize`/`summarize_done`/`summarize_failed`), and input interception (`input`) — so third-party plugins can observe and (where noted) intervene in these points without editing `react_loop.py` or `gateway.py`.
 
-**Architecture:** Every new event follows the existing MessageBus conventions already used throughout the codebase: plain notifications use `bus.emit(topic, payload)` with a dataclass payload (chain-emit; a handler may return a mutated payload or `None` for "no change"); nothing here needs `bus.request` (request/response) since none of these are answered by exactly one plugin. Session lifecycle events are emitted by `DiscordGateway` itself (not `PluginManager`) right after `start_session()` returns / right before `stop_session()` is called — this keeps `PluginManager.start_session`/`stop_session` synchronous and untouched (no ripple into `tests/core/test_manager.py`), since the gateway is the caller that actually knows the `reason` ("new" vs "resume" vs "user_stop") and already awaits other bus emits at those call sites.
+**Architecture:** Every new event follows the existing MessageBus conventions already used throughout the codebase: plain notifications use `bus.emit(topic, payload)` with a dataclass payload (chain-emit; a handler may return a mutated payload or `None` for "no change"); nothing here needs `bus.request` (request/response) since none of these are answered by exactly one plugin. Session lifecycle events are emitted by `DiscordGateway` itself (not `PluginManager`) right after `start_session()` returns / right before `stop_session()` is called — this keeps `PluginManager.start_session`/`stop_session` synchronous and untouched (no ripple into `../../../tests/core/test_manager.py`), since the gateway is the caller that actually knows the `reason` ("new" vs "resume" vs "user_stop") and already awaits other bus emits at those call sites.
 
 **Tech Stack:** Python 3.12, pytest + pytest-asyncio, the existing hand-rolled `conic.core.bus.MessageBus`.
 
@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- Bus topic names must use constants from `src/conic/plugins/meta.py`, never hardcoded strings (AGENTS.md).
+- Bus topic names must use constants from `../../../src/conic/plugins/meta.py`, never hardcoded strings (AGENTS.md).
 - Do not add comments to source code, EXCEPT `meta.py`, which already documents every topic with a one-line comment — new topics follow that existing per-file convention (it is a reference/documentation file, not logic).
 - Update or add unit tests for every code change (AGENTS.md) — every task below is test-first.
 - Run `uv run pytest` after every task; do not move to the next task if it fails.
@@ -25,35 +25,35 @@
 
 | File | Responsibility |
 |---|---|
-| `src/conic/plugins/meta.py` | Modify — add 8 new topic constants |
+| `../../../src/conic/plugins/meta.py` | Modify — add 8 new topic constants |
 | `src/conic/core/messages.py` | Modify — add 9 new dataclasses, add `instructions` field to `SummarizeRequest` |
-| `src/conic/discord/gateway.py` | Modify — emit `session_start`/`session_end`, add `input` interception in `handle_message` |
-| `src/conic/plugins/loops/react_loop.py` | Modify — emit `step_end`, `tool_execution_start`, `tool_execution_end` |
-| `src/conic/plugins/context/token_budget.py` | Modify — emit `before_summarize` (with cancel), `summarize_done`, `summarize_failed` |
-| `src/conic/plugins/context/summarizer.py` | Modify — honor `SummarizeRequest.instructions` when set |
-| `tests/discord/test_gateway.py` | Modify — add session lifecycle + input interception tests |
-| `tests/plugins/loops/test_react_loop.py` | Modify — add step_end / tool_execution_start/end tests |
-| `tests/plugins/context/test_token_budget.py` | Modify — add before_summarize/summarize_done/summarize_failed tests |
-| `tests/plugins/context/test_summarizer.py` | Modify — add custom-instructions test |
+| `../../../src/conic/discord/gateway.py` | Modify — emit `session_start`/`session_end`, add `input` interception in `handle_message` |
+| `../../../src/conic/plugins/loops/react_loop.py` | Modify — emit `step_end`, `tool_execution_start`, `tool_execution_end` |
+| `../../../src/conic/plugins/context/token_budget.py` | Modify — emit `before_summarize` (with cancel), `summarize_done`, `summarize_failed` |
+| `../../../src/conic/plugins/context/summarizer.py` | Modify — honor `SummarizeRequest.instructions` when set |
+| `../../../tests/discord/test_gateway.py` | Modify — add session lifecycle + input interception tests |
+| `../../../tests/plugins/loops/test_react_loop.py` | Modify — add step_end / tool_execution_start/end tests |
+| `../../../tests/plugins/context/test_token_budget.py` | Modify — add before_summarize/summarize_done/summarize_failed tests |
+| `../../../tests/plugins/context/test_summarizer.py` | Modify — add custom-instructions test |
 
-No new files. `PluginManager` (`src/conic/core/manager.py`) and its tests are **not** touched.
+No new files. `PluginManager` (`../../../src/conic/core/manager.py`) and its tests are **not** touched.
 
 ---
 
 ### Task 1: Session lifecycle — `session_start` (reason: new/resume) + `session_end` (reason: user_stop)
 
 **Files:**
-- Modify: `src/conic/plugins/meta.py`
+- Modify: `../../../src/conic/plugins/meta.py`
 - Modify: `src/conic/core/messages.py`
-- Modify: `src/conic/discord/gateway.py`
-- Test: `tests/discord/test_gateway.py`
+- Modify: `../../../src/conic/discord/gateway.py`
+- Test: `../../../tests/discord/test_gateway.py`
 
 **Interfaces:**
 - Produces: `meta.SessionStartEvent = "session_start"`, `meta.SessionEndEvent = "session_end"`; `messages.SessionStart(reason: str)`, `messages.SessionEnd(reason: str)`.
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/discord/test_gateway.py`. First add `from conic.plugins import meta` to the top imports (it isn't imported yet), and this helper right after the `FakePluginManagerRecorder` class:
+Add to `../../../tests/discord/test_gateway.py`. First add `from conic.plugins import meta` to the top imports (it isn't imported yet), and this helper right after the `FakePluginManagerRecorder` class:
 
 ```python
 class FakePluginManagerFixedScope:
@@ -174,7 +174,7 @@ Expected: FAIL — `AttributeError: module 'conic.plugins.meta' has no attribute
 
 - [ ] **Step 3: Add the topic constants**
 
-In `src/conic/plugins/meta.py`, add right after `UserInputEvent = "user_input"` (still inside the `# ── Plugin: DiscordGateway` section):
+In `../../../src/conic/plugins/meta.py`, add right after `UserInputEvent = "user_input"` (still inside the `# ── Plugin: DiscordGateway` section):
 
 ```python
 # emitted once per session, right after PluginManager.start_session wires
@@ -201,7 +201,7 @@ class SessionEnd:
 
 - [ ] **Step 5: Emit from DiscordGateway**
 
-In `src/conic/discord/gateway.py`:
+In `../../../src/conic/discord/gateway.py`:
 
 Change the import line:
 ```python
@@ -283,17 +283,17 @@ git commit -m "feat: emit session_start/session_end lifecycle events from Discor
 ### Task 2: Step/tool execution symmetry — `step_end` + `tool_execution_start`/`tool_execution_end`
 
 **Files:**
-- Modify: `src/conic/plugins/meta.py`
+- Modify: `../../../src/conic/plugins/meta.py`
 - Modify: `src/conic/core/messages.py`
-- Modify: `src/conic/plugins/loops/react_loop.py`
-- Test: `tests/plugins/loops/test_react_loop.py`
+- Modify: `../../../src/conic/plugins/loops/react_loop.py`
+- Test: `../../../tests/plugins/loops/test_react_loop.py`
 
 **Interfaces:**
 - Produces: `meta.StepEndEvent = "step_end"`, `meta.ToolExecutionStartEvent = "tool_execution_start"`, `meta.ToolExecutionEndEvent = "tool_execution_end"`; `messages.StepEnd(step_index: int)`, `messages.ToolExecutionStart(call: ToolCallSpec)`, `messages.ToolExecutionEnd(call: ToolCallSpec, result: ToolCallResult)`.
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/plugins/loops/test_react_loop.py`. Extend the existing import line:
+Add to `../../../tests/plugins/loops/test_react_loop.py`. Extend the existing import line:
 
 ```python
 from conic.core.messages import (
@@ -416,7 +416,7 @@ Expected: FAIL — `ImportError: cannot import name 'StepEnd'` (and similar for 
 
 - [ ] **Step 3: Add the topic constants**
 
-In `src/conic/plugins/meta.py`, in the `# ── Plugin: ReactLoopPlugin` section, change:
+In `../../../src/conic/plugins/meta.py`, in the `# ── Plugin: ReactLoopPlugin` section, change:
 ```python
 # emitted at the start of each step within a turn
 StepStartEvent = "step_start"
@@ -478,7 +478,7 @@ class ToolExecutionEnd:
 
 - [ ] **Step 5: Emit from ReactLoopPlugin**
 
-In `src/conic/plugins/loops/react_loop.py`, update the import line to also pull in `StepEnd`, `ToolExecutionEnd`, `ToolExecutionStart`:
+In `../../../src/conic/plugins/loops/react_loop.py`, update the import line to also pull in `StepEnd`, `ToolExecutionEnd`, `ToolExecutionStart`:
 ```python
 from conic.core.messages import (
     AssistantMessage, BeforeModelCall, Error, ModelRequest, ModelResponse,
@@ -549,12 +549,12 @@ git commit -m "feat: emit step_end and tool_execution_start/end from ReactLoopPl
 ### Task 3: Summarize hooks — `before_summarize` (cancel/customize) + `summarize_done` + `summarize_failed`
 
 **Files:**
-- Modify: `src/conic/plugins/meta.py`
+- Modify: `../../../src/conic/plugins/meta.py`
 - Modify: `src/conic/core/messages.py`
-- Modify: `src/conic/plugins/context/token_budget.py`
-- Modify: `src/conic/plugins/context/summarizer.py`
-- Test: `tests/plugins/context/test_token_budget.py`
-- Test: `tests/plugins/context/test_summarizer.py`
+- Modify: `../../../src/conic/plugins/context/token_budget.py`
+- Modify: `../../../src/conic/plugins/context/summarizer.py`
+- Test: `../../../tests/plugins/context/test_token_budget.py`
+- Test: `../../../tests/plugins/context/test_summarizer.py`
 
 **Interfaces:**
 - Produces: `meta.BeforeSummarizeEvent = "before_summarize"`, `meta.SummarizeDoneEvent = "summarize_done"`, `meta.SummarizeFailedEvent = "summarize_failed"`; `messages.BeforeSummarize(request: SummarizeRequest, cancelled: bool = False)`, `messages.SummarizeDone(result: SummarizeResult)`, `messages.SummarizeFailed(exc: Exception)`; `messages.SummarizeRequest` gains `instructions: str | None = None`.
@@ -562,7 +562,7 @@ git commit -m "feat: emit step_end and tool_execution_start/end from ReactLoopPl
 
 - [ ] **Step 1: Write the failing tests**
 
-Replace the top import line of `tests/plugins/context/test_token_budget.py` with:
+Replace the top import line of `../../../tests/plugins/context/test_token_budget.py` with:
 
 ```python
 import pytest
@@ -676,7 +676,7 @@ async def test_summarize_failed_emitted_and_reraised_on_error():
     assert failed == [boom]
 ```
 
-Also append to `tests/plugins/context/test_summarizer.py`:
+Also append to `../../../tests/plugins/context/test_summarizer.py`:
 
 ```python
 async def test_summarize_uses_custom_instructions_when_provided():
@@ -703,7 +703,7 @@ async def test_summarize_uses_custom_instructions_when_provided():
     assert captured_prompts[0][0] == {"role": "system", "content": "focus on decisions only"}
 ```
 
-`tests/plugins/context/test_summarizer.py` already imports `ModelRequest`, `ModelResponse`, and `SummarizeRequest` at the top — no import changes needed for this test.
+`../../../tests/plugins/context/test_summarizer.py` already imports `ModelRequest`, `ModelResponse`, and `SummarizeRequest` at the top — no import changes needed for this test.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -712,7 +712,7 @@ Expected: FAIL — `ImportError: cannot import name 'BeforeSummarize'`.
 
 - [ ] **Step 3: Add the topic constants**
 
-In `src/conic/plugins/meta.py`, change:
+In `../../../src/conic/plugins/meta.py`, change:
 ```python
 # ── Plugin: SummarizerPlugin / TokenBudgetPlugin ──────────────────────────
 # dispatched when context exceeds token budget; returned as summary result
@@ -769,7 +769,7 @@ class SummarizeFailed:
 
 - [ ] **Step 5: Wire the hooks into TokenBudgetPlugin**
 
-Replace the full contents of `src/conic/plugins/context/token_budget.py`:
+Replace the full contents of `../../../src/conic/plugins/context/token_budget.py`:
 
 ```python
 from conic.core.messages import BeforeModelCall, BeforeSummarize, SummarizeDone, SummarizeFailed, SummarizeRequest
@@ -804,7 +804,7 @@ class TokenBudgetPlugin:
 
 - [ ] **Step 6: Honor `instructions` in SummarizerPlugin**
 
-In `src/conic/plugins/context/summarizer.py`, change:
+In `../../../src/conic/plugins/context/summarizer.py`, change:
 ```python
         transcript = "\n".join(f"{m.get('role')}: {m.get('content')}" for m in to_summarize)
         prompt = [
@@ -844,10 +844,10 @@ git commit -m "feat: add before_summarize/summarize_done/summarize_failed hooks"
 ### Task 4: Input interception — `input` event (continue / transform / handled)
 
 **Files:**
-- Modify: `src/conic/plugins/meta.py`
+- Modify: `../../../src/conic/plugins/meta.py`
 - Modify: `src/conic/core/messages.py`
-- Modify: `src/conic/discord/gateway.py`
-- Test: `tests/discord/test_gateway.py`
+- Modify: `../../../src/conic/discord/gateway.py`
+- Test: `../../../tests/discord/test_gateway.py`
 
 **Interfaces:**
 - Produces: `meta.InputEvent = "input"`; `messages.Input(text: str, handled: bool = False)`.
@@ -855,7 +855,7 @@ git commit -m "feat: add before_summarize/summarize_done/summarize_failed hooks"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/discord/test_gateway.py` (after the Task 1 tests, or anywhere convenient):
+Add to `../../../tests/discord/test_gateway.py` (after the Task 1 tests, or anywhere convenient):
 
 ```python
 async def test_handle_message_input_hook_can_transform_text_before_user_input():
@@ -917,7 +917,7 @@ Expected: FAIL — `AttributeError: module 'conic.plugins.meta' has no attribute
 
 - [ ] **Step 3: Add the topic constant**
 
-In `src/conic/plugins/meta.py`, change:
+In `../../../src/conic/plugins/meta.py`, change:
 ```python
 # emitted when a non-bot message arrives in a monitored Discord thread
 UserInputEvent = "user_input"
@@ -945,7 +945,7 @@ class Input:
 
 - [ ] **Step 5: Wire it into DiscordGateway.handle_message**
 
-In `src/conic/discord/gateway.py`, update the import line to include `Input`:
+In `../../../src/conic/discord/gateway.py`, update the import line to include `Input`:
 ```python
 from conic.core.messages import Input, SessionEnd, SessionStart, TurnEnd, UserInput
 ```

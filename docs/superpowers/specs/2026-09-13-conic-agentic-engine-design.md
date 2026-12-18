@@ -71,7 +71,7 @@ class MessageBus:
 
 （历史命名：这两套原语最初叫 `on`/`emit`，后改名为 `on_chain`/`chain` 以和第三种原语区分；本文档正文里泛指"发出某事件"时仍会用 emit 作动词。）
 
-**Mailbox（邮箱）是第三种原语**，语义与前两者都不同：生产者随时 `post`，**唯一消费者**在自己方便的时机 `drain` 批量取走——投递和消费在时间上解耦，这正是链式调用给不了的。`create_mailbox(name, payload_type)` 由消费者注册（同名重复注册抛 `DuplicateMailboxError`）；`post` 校验 payload 类型后入队（bus 已 `close()` 后 post 是 no-op，只打 warning，不抛错——进程收尾阶段的迟到投递不该炸掉调用方）；`drain` 一次性取空并复位；`wait_multiply_mailbox(*names)` 挂起直到任意一个邮箱非空或 bus 被 `close()`。目前唯一的邮箱消费者是 `ReactLoopPlugin`，它在 `register()` 里注册 `steering.high`/`steering.low` 两个邮箱（payload 基类 `SteeringItem`，见 `types/steering.py`）；完整动机与设计见 `../../steering-mailbox-design.md`。
+**Mailbox（邮箱）是第三种原语**，语义与前两者都不同：生产者随时 `post`，**唯一消费者**在自己方便的时机 `drain` 批量取走——投递和消费在时间上解耦，这正是链式调用给不了的。`create_mailbox(name, payload_type)` 由消费者注册（同名重复注册抛 `DuplicateMailboxError`）；`post` 校验 payload 类型后入队（bus 已 `close()` 后 post 是 no-op，只打 warning，不抛错——进程收尾阶段的迟到投递不该炸掉调用方）；`drain` 一次性取空并复位；`wait_multiply_mailbox(*names)` 挂起直到任意一个邮箱非空或 bus 被 `close()`。目前唯一的邮箱消费者是 `ReactLoopPlugin`，它在 `register()` 里注册 `steering.high`/`steering.low` 两个邮箱（payload 基类 `SteeringItem`，见 `types/steering.py`）；完整动机与设计见 `../plans/steering-mailbox-design.md`。
 
 **消息类型判定 = 字符串 topic + payload 的 Python 类型**。同一个字符串 topic 下可以有多种不同 payload 类型分别对应不同 handler。
 
@@ -104,7 +104,7 @@ plugin_manager.start_session(
 2. 同步注册一个 `SessionEndEvent` 标记 handler（记录"本会话是否已经有人发过 SessionEnd"），必须在任何后台任务起跑之前注册，否则可能漏记一次与 `join()` 竞态的 SessionEnd。
 3. 在 `scope.tasks` 里创建两个**每会话常驻协程**：`loop_plugin.run_loop()`（消费 steering 邮箱、驱动 Turn，见 8.1）和 `session_gateway.run()`（消费 `scope.queue`、跑 `InputEvent` 拦截链，见下），再挂一个 `_join_and_cleanup` 后台任务：`gather` 等两个常驻任务都退出后，若期间没人发过 `SessionEndEvent` 则补发 `SessionEnd(reason="unexpected_exit")`，把 storage 里该会话置为 `ended`，最后 `bus.close()`。
 
-`SessionGatewayPlugin`（`core/session_gateway.py`）是**渠道无关**的每会话协程：轮询 `scope.queue`（由渠道 Gateway 的 `handle_message` 投喂原始文本；轮询而非永久阻塞在 `queue.get()`，是因为 asyncio 没法从外部唤醒一个卡在 await 里的协程，`scope.closing` 只能靠超时 tick 检查到），对每条文本先跑 `chain(InputEvent, Input(text))` 拦截链（钩子可改写 `text` 或置 `handled=True` 完全拦下），未被拦下的包成 `SteeringUserMessage` `post` 进 `steering.high` 邮箱。并发控制不再靠锁：早期版本 `SessionScope` 里有一把 `asyncio.Lock` 串行化 `handle_message`/停止命令，mailbox 重构后消息只是入队，什么时候消费、一次消费几条由 `ReactLoopPlugin.run_loop()` 的检查点决定（见 8.1 和 `../../steering-mailbox-design.md`），锁已删除。
+`SessionGatewayPlugin`（`core/session_gateway.py`）是**渠道无关**的每会话协程：轮询 `scope.queue`（由渠道 Gateway 的 `handle_message` 投喂原始文本；轮询而非永久阻塞在 `queue.get()`，是因为 asyncio 没法从外部唤醒一个卡在 await 里的协程，`scope.closing` 只能靠超时 tick 检查到），对每条文本先跑 `chain(InputEvent, Input(text))` 拦截链（钩子可改写 `text` 或置 `handled=True` 完全拦下），未被拦下的包成 `SteeringUserMessage` `post` 进 `steering.high` 邮箱。并发控制不再靠锁：早期版本 `SessionScope` 里有一把 `asyncio.Lock` 串行化 `handle_message`/停止命令，mailbox 重构后消息只是入队，什么时候消费、一次消费几条由 `ReactLoopPlugin.run_loop()` 的检查点决定（见 8.1 和 `../plans/steering-mailbox-design.md`），锁已删除。
 
 ### 5.1 进程启动与会话恢复流程
 

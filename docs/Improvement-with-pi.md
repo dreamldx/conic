@@ -388,7 +388,7 @@ Discord 平台约束:slash command 交互**无法 reply 到某条消息**,所以
 
 借鉴 Pi `agent-loop.ts` 双层循环的思路(内层每轮 LLM 调用之间注入 steering 消息,
 外层在 agent 本该停止时检查 follow-up 队列),已通过 steering mailbox 重构落地,
-完整设计见 `steering-mailbox-design.md`。落地后的实现和本节最初的提案在几处细节上不同:
+完整设计见 `superpowers/plans/steering-mailbox-design.md`。落地后的实现和本节最初的提案在几处细节上不同:
 
 - **入口**:`gateway.handle_message` 只做 `scope.queue.put(text)`;渠道无关的
   `SessionGatewayPlugin`(`core/session_gateway.py`)消费该队列、跑 `input` 拦截链,
