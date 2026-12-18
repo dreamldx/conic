@@ -1,5 +1,5 @@
 from conic.plugins import Plugin, meta
-from conic.types.errors import AbortTurn
+from conic.types.errors import AbortReason, AbortTurn
 from conic.types.messages import StepStart
 
 
@@ -13,4 +13,4 @@ class StepLimitPlugin(Plugin):
 
     async def check(self, msg: StepStart) -> None:
         if msg.step_index >= self._max_steps:
-            raise AbortTurn(f"exceeded max steps ({self._max_steps})")
+            raise AbortTurn(f"exceeded max steps ({self._max_steps})", reason=AbortReason.STEP_LIMIT)

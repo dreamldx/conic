@@ -85,6 +85,7 @@ class ToolCallSpec:
     id: str
     name: str
     args: dict
+    error: str | None = None
 
 
 @dataclass

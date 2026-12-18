@@ -5,6 +5,7 @@ import pytest
 
 from conic.core.bus import MessageBus
 from conic.plugins.loops.react_loop import ReactLoopPlugin
+from conic.plugins.policy.step_limit import StepLimitPlugin
 from conic.types.errors import AbortReason, AbortTurn
 from conic.types.messages import (
     AssistantMessage,
@@ -247,9 +248,8 @@ async def test_tool_execution_end_carries_raw_result_before_tool_result_mutation
 
 
 async def test_abort_turn_from_a_hook_emits_error_and_stops_the_loop():
-    """A policy-reason AbortTurn (the default, used by pre-existing hooks like
-    StepLimitPlugin) is swallowed inside _run_turn exactly like before: no
-    exception escapes, no TurnEndEvent, just an ErrorEvent."""
+    """A policy-reason AbortTurn is swallowed inside _run_turn: no exception
+    escapes, no TurnEndEvent, just an ErrorEvent."""
     handle = FakeStorageHandle()
     responses = [ModelResponse(text="unreachable", tool_calls=[], raw_message={})]
     bus, loop = make_loop(handle, responses)
@@ -1045,3 +1045,95 @@ async def test_run_loop_drops_high_batch_that_contains_both_message_and_stop():
     await asyncio.wait_for(loop.run_loop(), timeout=1.0)
 
     assert turn_starts == []
+
+
+def make_failing_loop(responses, fail=True, **loop_kwargs):
+    handle = FakeStorageHandle()
+    bus = MessageBus()
+    requests = []
+    executed = []
+    responses_iter = iter(responses)
+
+    async def fake_model_request(msg: ModelRequest) -> ModelResponse:
+        requests.append(msg)
+        return next(responses_iter)
+
+    async def fake_tool_call(call: FakeToolCall) -> ToolCallResult:
+        executed.append(call.command)
+        if fail and call.command != "ok":
+            return ToolCallResult(error="nope")
+        return ToolCallResult(output="fine")
+
+    bus.on_request("model_request", fake_model_request)
+    bus.on_request("tool_call", fake_tool_call)
+    loop = ReactLoopPlugin(
+        storage_handle=handle, tool_schemas=[{"type": "function", "function": {"name": "bash"}}],
+        tool_payload_map={"bash": FakeToolCall}, **loop_kwargs,
+    )
+    loop.register(bus)
+    return handle, bus, loop, requests, executed
+
+
+def tool_response(command="x", error=None):
+    call = ToolCallSpec(id="c", name="bash", args={} if error else {"command": command}, error=error)
+    return ModelResponse(text=None, tool_calls=[call], raw_message={"role": "assistant", "tool_calls": [1]})
+
+
+def final_response(text="report"):
+    return ModelResponse(text=text, tool_calls=[], raw_message={"role": "assistant"})
+
+
+async def test_repeated_tool_failures_force_a_final_answer_without_tools():
+    handle, _, loop, requests, executed = make_failing_loop(
+        [tool_response(), tool_response(), final_response()], max_consecutive_errors=2
+    )
+
+    await loop._run_turn([SteeringUserMessage("go")], [])
+
+    assert len(executed) == 2
+    assert requests[-1].tools == []
+    assert "failed repeatedly" in requests[-1].messages[-1]["content"]
+    assert handle.messages[-1] == {"role": "assistant", "content": "report"}
+    assert not any("System note" in str(m.get("content")) for m in handle.messages)
+
+
+async def test_a_success_resets_the_failure_count():
+    _, _, loop, requests, executed = make_failing_loop(
+        [tool_response(), tool_response("ok"), tool_response(), final_response()], max_consecutive_errors=2
+    )
+
+    await loop._run_turn([SteeringUserMessage("go")], [])
+
+    assert len(executed) == 3
+    assert requests[-1].tools != []
+
+
+async def test_invalid_tool_arguments_are_returned_to_the_model_without_executing():
+    handle, _, loop, _, executed = make_failing_loop(
+        [tool_response(error="Tool arguments are not valid JSON: x"), final_response()]
+    )
+
+    await loop._run_turn([SteeringUserMessage("go")], [])
+
+    assert executed == []
+    assert handle.messages[-2]["content"] == "Error: Tool arguments are not valid JSON: x"
+    assert handle.messages[-1]["content"] == "report"
+
+
+@pytest.mark.parametrize("text, expected", [("report", "report"), (None, "exceeded max steps (1)")])
+async def test_step_limit_still_produces_a_final_answer(text, expected):
+    handle, bus, loop, requests, _ = make_failing_loop([tool_response(), final_response(text)], fail=False)
+    StepLimitPlugin(max_steps=1).register(bus)
+    errors = []
+
+    async def on_error(msg: Error) -> None:
+        errors.append(msg)
+
+    bus.on_chain("error", on_error)
+
+    await loop._run_turn([SteeringUserMessage("go")], [])
+
+    assert requests[-1].tools == []
+    assert "step limit" in requests[-1].messages[-1]["content"]
+    assert expected in handle.messages[-1]["content"]
+    assert errors == []

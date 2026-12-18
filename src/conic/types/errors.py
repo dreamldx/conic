@@ -5,6 +5,7 @@ class AbortReason(Enum):
     POLICY = "policy"
     MODEL_TIMEOUT = "model_timeout"
     USER_ABORT = "user_abort"
+    STEP_LIMIT = "step_limit"
 
     @property
     def ends_session(self) -> bool:

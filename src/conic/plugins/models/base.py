@@ -20,6 +20,16 @@ STREAM_ATTEMPT_TIMEOUTS = (10.0, 15.0, 30.0)
 BLOCKING_TIMEOUT = 30.0
 
 
+def parse_tool_call(call_id: str, name: str, arguments: str | None) -> ToolCallSpec:
+    try:
+        args = json.loads(arguments) if arguments else {}
+    except ValueError as exc:
+        return ToolCallSpec(id=call_id, name=name, args={}, error=f"Tool arguments are not valid JSON: {exc}")
+    if not isinstance(args, dict):
+        return ToolCallSpec(id=call_id, name=name, args={}, error="Tool arguments must be a JSON object")
+    return ToolCallSpec(id=call_id, name=name, args=args)
+
+
 class ChatCompletionModelPlugin(Plugin):
     Name = "chat_completion_base"
 
@@ -117,9 +127,12 @@ class ChatCompletionModelPlugin(Plugin):
         message = response.choices[0].message
         raw_message = message.model_dump()
         tool_calls = [
-            ToolCallSpec(id=tc.id, name=tc.function.name, args=json.loads(tc.function.arguments))
+            parse_tool_call(tc.id, tc.function.name, tc.function.arguments)
             for tc in (message.tool_calls or [])
         ]
+        for index, call in enumerate(tool_calls):
+            if call.error:
+                raw_message["tool_calls"][index]["function"]["arguments"] = "{}"
         logger.debug(
             "{} response text_len={} tool_calls={}",
             self.Name, len(message.content or ""), len(tool_calls),
@@ -191,10 +204,7 @@ class ChatCompletionModelPlugin(Plugin):
         self._record_usage(msg, usage)
         text = "".join(content_parts) or None
         tool_calls = [
-            ToolCallSpec(
-                id=acc["id"], name=acc["name"],
-                args=json.loads(acc["arguments"]) if acc["arguments"] else {},
-            )
+            parse_tool_call(acc["id"], acc["name"], acc["arguments"])
             for _, acc in sorted(tool_call_acc.items())
         ]
         raw_message = {

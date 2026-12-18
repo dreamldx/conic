@@ -25,6 +25,16 @@ from conic.types.messages import (
 )
 from conic.types.steering import SteeringItem
 
+MAX_CONSECUTIVE_TOOL_ERRORS = 5
+FAILURE_NOTE = (
+    "[System note: the last tool calls failed repeatedly. Do not call any more tools. "
+    "Tell the user briefly what went wrong, in their language, and ask how they want to proceed.]"
+)
+STEP_LIMIT_NOTE = (
+    "[System note: the step limit for this turn has been reached. Do not call any more tools. "
+    "Tell the user briefly, in their language, what was done, what is left and how they want to proceed.]"
+)
+
 
 def _elapsed_ms(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
@@ -41,6 +51,7 @@ class ReactLoopPlugin(Plugin):
         global_variables: dict | None = None,
         persisted_session_variables: dict | None = None,
         model_timeout: float = 120,
+        max_consecutive_errors: int = MAX_CONSECUTIVE_TOOL_ERRORS,
     ):
         self._storage = storage_handle
         self._tool_schemas = tool_schemas
@@ -53,6 +64,7 @@ class ReactLoopPlugin(Plugin):
             "workspace_dir": workspace_dir,
         }
         self._model_timeout = model_timeout
+        self._max_consecutive_errors = max_consecutive_errors
         self._bus = None
 
     def register(self, bus) -> None:
@@ -71,6 +83,35 @@ class ReactLoopPlugin(Plugin):
                 self._storage.append_message(entry, turn_id)
                 count += 1
         return count
+
+    async def _call_model(self, messages: list[dict], tools: list[dict], variables: dict) -> tuple[ModelResponse, int]:
+        started = time.monotonic()
+        try:
+            response: ModelResponse = await asyncio.wait_for(
+                self._bus.request(
+                    meta.ModelRequestEvent,
+                    ModelRequest(messages=messages, tools=tools, stream_updates=True, variables=variables),
+                ),
+                timeout=self._model_timeout,
+            )
+        except TimeoutError:
+            raise AbortTurn("model call timed out", reason=AbortReason.MODEL_TIMEOUT)
+        model_ms = _elapsed_ms(started)
+        return await self._bus.chain(meta.ModelResponseEvent, response), model_ms
+
+    async def _wrap_up(self, note: str, fallback: str, turn_id: int, variables: dict) -> None:
+        ctx = await self._bus.chain(
+            meta.BeforeModelCallEvent,
+            BeforeModelCall(messages=self._storage.load_history(), tools=[], variables=variables),
+        )
+        response, model_ms = await self._call_model(
+            [*ctx.messages, {"role": "user", "content": note}], [], variables
+        )
+        out = await self._bus.chain(
+            meta.AssistantMessageEvent,
+            AssistantMessage(text=response.text or fallback, variables=variables),
+        )
+        self._storage.append_message({"role": "assistant", "content": out.text}, turn_id, duration_ms=model_ms)
 
     async def run_loop(self) -> None:
         bus = self._bus
@@ -108,34 +149,29 @@ class ReactLoopPlugin(Plugin):
 
         await bus.chain(meta.TurnStartEvent, TurnStart(variables=variables))
         step_index = 0
+        consecutive_errors = 0
         try:
             while True:
                 this_step = step_index
                 variables["turn"]["step_count"] = this_step
-                await bus.chain(meta.StepStartEvent, StepStart(step_index=this_step, variables=variables))
+                if consecutive_errors >= self._max_consecutive_errors:
+                    await self._wrap_up(FAILURE_NOTE, "Tool calls kept failing, so I stopped.", turn_id, variables)
+                    break
+                try:
+                    await bus.chain(meta.StepStartEvent, StepStart(step_index=this_step, variables=variables))
+                except AbortTurn as exc:
+                    if exc.reason is not AbortReason.STEP_LIMIT:
+                        raise
+                    logger.info("turn reached its step limit: {}", exc)
+                    await self._wrap_up(STEP_LIMIT_NOTE, f"Stopped: {exc}", turn_id, variables)
+                    break
                 step_index += 1
                 history = self._storage.load_history()
                 ctx = await bus.chain(
                     meta.BeforeModelCallEvent,
                     BeforeModelCall(messages=history, tools=self._tool_schemas, variables=variables),
                 )
-                model_started = time.monotonic()
-                try:
-                    response: ModelResponse = await asyncio.wait_for(
-                        bus.request(
-                            meta.ModelRequestEvent,
-                            ModelRequest(
-                                messages=ctx.messages, tools=ctx.tools, stream_updates=True,
-                                variables=variables,
-                            ),
-                        ),
-                        timeout=self._model_timeout,
-                    )
-                except TimeoutError:
-                    raise AbortTurn("model call timed out", reason=AbortReason.MODEL_TIMEOUT)
-
-                model_ms = _elapsed_ms(model_started)
-                response = await bus.chain(meta.ModelResponseEvent, response)
+                response, model_ms = await self._call_model(ctx.messages, ctx.tools, variables)
 
                 if not response.tool_calls:
                     out = await bus.chain(
@@ -164,7 +200,10 @@ class ReactLoopPlugin(Plugin):
                 for call in response.tool_calls:
                     original_id = call.id
                     tool_started = time.monotonic()
+                    failed = True
                     try:
+                        if call.error:
+                            raise ValueError(call.error)
                         call_ctx = await bus.chain(
                             meta.ToolCallEvent, ToolCall(call=call, variables=variables)
                         )
@@ -184,12 +223,14 @@ class ReactLoopPlugin(Plugin):
                             ToolExecutionEnd(call=call_ctx.call, result=result, variables=variables),
                         )
                         result = await bus.chain(meta.ToolCallResultEvent, result)
+                        failed = result.error is not None
                         content = result.output if result.error is None else f"Error: {result.error}"
                     except AbortTurn:
                         raise
                     except Exception as exc:
                         logger.warning("tool call failed name={} error={}", call.name, exc)
                         content = f"Error: {exc}"
+                    consecutive_errors = consecutive_errors + 1 if failed else 0
                     self._storage.append_message(
                         {"role": "tool", "tool_call_id": original_id, "content": content},
                         turn_id,
@@ -203,7 +244,8 @@ class ReactLoopPlugin(Plugin):
                 tool_high = await bus.drain("steering.high")
                 if any(item.is_turn_abort() for item in tool_high):
                     raise AbortTurn("user requested stop", reason=AbortReason.USER_ABORT)
-                self._inject(tool_high, turn_id)
+                if self._inject(tool_high, turn_id):
+                    consecutive_errors = 0
 
                 await bus.chain(meta.StepEndEvent, StepEnd(step_index=this_step, variables=variables))
         except AbortTurn as exc:
